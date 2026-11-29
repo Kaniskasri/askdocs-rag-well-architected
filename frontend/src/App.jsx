@@ -1,29 +1,59 @@
 import { useEffect, useRef, useState } from "react";
 import { ask, MAX_QUESTION_LENGTH } from "./api.js";
+import Sidebar from "./components/Sidebar.jsx";
+import Welcome from "./components/Welcome.jsx";
 import ChatMessage, { TypingIndicator } from "./components/ChatMessage.jsx";
+import SourcePanel from "./components/SourcePanel.jsx";
 
-const SUGGESTIONS = [
-  "How many leave days do I get?",
-  "What is the minimum password length?",
-  "Do I need a receipt for a 40 USD expense?",
-  "Within how long must I report a security incident?",
-];
+let counter = 0;
+const uid = () => `${Date.now().toString(36)}-${(counter++).toString(36)}`;
+
+function newConversation() {
+  return { id: uid(), title: "New chat", sessionId: null, messages: [] };
+}
+
+function initialTheme() {
+  try {
+    const saved = localStorage.getItem("askdocs-theme");
+    if (saved === "dark" || saved === "light") return saved;
+  } catch {
+    /* storage unavailable */
+  }
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
 
 export default function App() {
-  const [messages, setMessages] = useState([]);
+  const [conversations, setConversations] = useState(() => [newConversation()]);
+  const [activeId, setActiveId] = useState(() => conversations[0].id);
   const [input, setInput] = useState("");
-  const [sessionId, setSessionId] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const nextId = useRef(1);
-  const bottomRef = useRef(null);
+  const [loadingId, setLoadingId] = useState(null);
+  const [panel, setPanel] = useState(null); // { convId, msgId, index }
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [theme, setTheme] = useState(initialTheme);
+
+  const scrollRef = useRef(null);
   const inputRef = useRef(null);
 
-  // Keep the newest message in view.
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages, loading]);
+  const active = conversations.find((c) => c.id === activeId) || conversations[0];
+  const loading = loadingId !== null;
 
-  // Grow the textarea with its content (up to the CSS max-height).
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem("askdocs-theme", theme);
+    } catch {
+      /* storage unavailable */
+    }
+  }, [theme]);
+
+  function scrollToBottom() {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }
+
+  useEffect(scrollToBottom, [active.messages.length, loadingId, activeId]);
+
+  // Grow the textarea with its content (capped by CSS max-height).
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
@@ -31,32 +61,86 @@ export default function App() {
     el.style.height = `${el.scrollHeight}px`;
   }, [input]);
 
-  function addMessage(role, text, citations = []) {
-    const message = { id: nextId.current++, role, text, citations };
-    setMessages((prev) => [...prev, message]);
+  function updateConversation(id, fn) {
+    setConversations((prev) => prev.map((c) => (c.id === id ? fn(c) : c)));
+  }
+
+  function addMessage(convId, message) {
+    updateConversation(convId, (c) => ({ ...c, messages: [...c.messages, { id: uid(), ...message }] }));
   }
 
   async function send(question) {
     const q = question.trim();
     if (!q || loading) return;
-    addMessage("user", q);
+    const convId = active.id;
+    const sessionId = active.sessionId;
+
+    updateConversation(convId, (c) => ({
+      ...c,
+      title: c.messages.length === 0 ? (q.length > 40 ? `${q.slice(0, 40)}…` : q) : c.title,
+      messages: [...c.messages, { id: uid(), role: "user", text: q }],
+    }));
     setInput("");
-    setLoading(true);
+    setLoadingId(convId);
+
     try {
       const data = await ask(q, sessionId);
-      if (data.sessionId) setSessionId(data.sessionId);
-      addMessage("bot", data.answer || "(no answer)", data.citations || []);
+      updateConversation(convId, (c) => ({ ...c, sessionId: data.sessionId || c.sessionId }));
+      addMessage(convId, {
+        role: "bot",
+        text: data.answer || "(no answer)",
+        citations: data.citations || [],
+        question: q,
+        animate: true,
+        feedback: null,
+      });
     } catch (err) {
-      addMessage("error", err.message);
+      addMessage(convId, { role: "error", text: err.message });
     } finally {
-      setLoading(false);
+      setLoadingId(null);
       inputRef.current?.focus();
     }
   }
 
-  function onSubmit(e) {
-    e.preventDefault();
-    send(input);
+  function finishTyping(msgId) {
+    updateConversation(active.id, (c) => ({
+      ...c,
+      messages: c.messages.map((m) => (m.id === msgId ? { ...m, animate: false } : m)),
+    }));
+  }
+
+  function setFeedback(msgId, value) {
+    updateConversation(active.id, (c) => ({
+      ...c,
+      messages: c.messages.map((m) =>
+        m.id === msgId ? { ...m, feedback: m.feedback === value ? null : value } : m
+      ),
+    }));
+  }
+
+  function startNewChat() {
+    if (active.messages.length === 0) {
+      setSidebarOpen(false);
+      inputRef.current?.focus();
+      return;
+    }
+    const conv = newConversation();
+    setConversations((prev) => [conv, ...prev]);
+    setActiveId(conv.id);
+    setPanel(null);
+    setInput("");
+    setSidebarOpen(false);
+  }
+
+  function selectConversation(id) {
+    setActiveId(id);
+    setPanel(null);
+    setSidebarOpen(false);
+  }
+
+  function askFromSidebar(prompt) {
+    setSidebarOpen(false);
+    send(prompt);
   }
 
   function onKeyDown(e) {
@@ -67,69 +151,106 @@ export default function App() {
     }
   }
 
-  function newChat() {
-    setMessages([]);
-    setSessionId(null);
-    setInput("");
-    inputRef.current?.focus();
-  }
-
-  const empty = messages.length === 0;
+  const panelMessage =
+    panel && panel.convId === active.id ? active.messages.find((m) => m.id === panel.msgId) : null;
+  const lastBotId = [...active.messages].reverse().find((m) => m.role === "bot")?.id;
+  const empty = active.messages.length === 0;
 
   return (
-    <div className="app">
-      <header className="header">
-        <div>
-          <h1>AskDocs</h1>
-          <p>Ask about company documents. Fictional Nimbus Dynamics sample data.</p>
-        </div>
-        <button type="button" className="ghost" onClick={newChat} disabled={empty && !input}>
-          New chat
-        </button>
-      </header>
+    <div className={`layout ${panelMessage ? "with-panel" : ""}`}>
+      <Sidebar
+        conversations={conversations}
+        activeId={active.id}
+        open={sidebarOpen}
+        disabled={loading}
+        theme={theme}
+        onSelect={selectConversation}
+        onNew={startNewChat}
+        onAskDoc={askFromSidebar}
+        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+        onClose={() => setSidebarOpen(false)}
+      />
 
-      <main className="messages" aria-live="polite">
-        {empty && (
-          <div className="welcome">
-            <h2>What would you like to know?</h2>
-            <p>Answers come only from the company documents, with sources.</p>
-            <div className="suggestions">
-              {SUGGESTIONS.map((s) => (
-                <button key={s} type="button" className="chip" onClick={() => send(s)} disabled={loading}>
-                  {s}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {messages.map((m) => (
-          <ChatMessage key={m.id} message={m} />
-        ))}
-        {loading && <TypingIndicator />}
-        <div ref={bottomRef} />
-      </main>
-
-      <form className="composer" onSubmit={onSubmit}>
-        <div className="composer-inner">
-          <textarea
-            ref={inputRef}
-            rows={1}
-            value={input}
-            maxLength={MAX_QUESTION_LENGTH}
-            placeholder="Ask a question... (Enter to send, Shift+Enter for a new line)"
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={onKeyDown}
-            aria-label="Your question"
-          />
-          <button type="submit" disabled={loading || !input.trim()}>
-            Send
+      <section className="chat">
+        <header className="topbar">
+          <button type="button" className="icon-btn menu-btn" onClick={() => setSidebarOpen(true)} aria-label="Open menu">
+            ☰
           </button>
-        </div>
-        <div className="counter">
-          {input.length}/{MAX_QUESTION_LENGTH}
-        </div>
-      </form>
+          <div className="topbar-title">
+            <h1>{empty ? "AskDocs" : active.title}</h1>
+            <span className="status">
+              <span className="status-dot" /> Knowledge base online
+            </span>
+          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+            aria-label="Toggle dark mode"
+            title="Toggle dark mode"
+          >
+            {theme === "dark" ? "☀️" : "🌙"}
+          </button>
+        </header>
+
+        <main className="messages" ref={scrollRef} aria-live="polite">
+          <div className="messages-inner">
+            {empty && <Welcome onAsk={send} disabled={loading} />}
+            {active.messages.map((m) => (
+              <ChatMessage
+                key={m.id}
+                message={m}
+                isLast={m.id === lastBotId}
+                disabled={loading}
+                activeSourceIndex={panelMessage?.id === m.id ? panel.index : null}
+                onOpenSource={(msgId, index) => setPanel({ convId: active.id, msgId, index })}
+                onDone={finishTyping}
+                onProgress={scrollToBottom}
+                onFeedback={setFeedback}
+                onFollowUp={send}
+              />
+            ))}
+            {loadingId === active.id && <TypingIndicator />}
+          </div>
+        </main>
+
+        <form
+          className="composer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            send(input);
+          }}
+        >
+          <div className="composer-box">
+            <textarea
+              ref={inputRef}
+              rows={1}
+              value={input}
+              maxLength={MAX_QUESTION_LENGTH}
+              placeholder="Ask about leave, security, expenses…"
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={onKeyDown}
+              aria-label="Your question"
+            />
+            <button type="submit" className="send-btn" disabled={loading || !input.trim()} aria-label="Send">
+              ➤
+            </button>
+          </div>
+          <div className="composer-foot">
+            <span>Enter to send · Shift+Enter for a new line</span>
+            <span>
+              {input.length}/{MAX_QUESTION_LENGTH}
+            </span>
+          </div>
+        </form>
+      </section>
+
+      <SourcePanel
+        message={panelMessage}
+        index={panel?.index ?? 0}
+        onSelect={(index) => setPanel((p) => ({ ...p, index }))}
+        onClose={() => setPanel(null)}
+      />
     </div>
   );
 }
