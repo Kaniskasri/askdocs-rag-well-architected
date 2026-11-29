@@ -269,12 +269,18 @@ class AskDocsStack(Stack):
                 viewer_protocol_policy=cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
             ),
         )
+        frontend_dist = os.path.join(ROOT_DIR, "frontend", "dist")
+        if not os.path.isfile(os.path.join(frontend_dist, "index.html")):
+            raise ValueError(
+                "frontend/dist not found. Build the UI first: "
+                "cd frontend && npm install && npm run build"
+            )
         s3deploy.BucketDeployment(
             self,
             "FrontendDeployment",
             sources=[
-                s3deploy.Source.asset(os.path.join(ROOT_DIR, "frontend")),
-                # Lets the hosted page find the API without hand-editing index.html.
+                s3deploy.Source.asset(frontend_dist),
+                # Overwrites the placeholder config.js so the hosted page finds the API.
                 s3deploy.Source.data("config.js", f'window.ASKDOCS_API_URL = "{ask_url}";\n'),
             ],
             destination_bucket=frontend_bucket,

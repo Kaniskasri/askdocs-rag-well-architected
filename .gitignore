@@ -38,3 +38,7 @@ node_modules/
 .DS_Store
 .idea/
 .vscode/
+
+# --- Frontend build output and local config ---
+frontend/dist/
+frontend/.env.local

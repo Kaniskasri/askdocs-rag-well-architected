@@ -14,7 +14,7 @@ Browser/curl -> API Gateway (REST) -> Lambda (query_handler)
                                  |               |
                            S3 docs bucket   S3 Vectors index
 
-Frontend: index.html in a private S3 bucket behind CloudFront (Origin Access Control)
+Frontend: built React app in a private S3 bucket behind CloudFront (Origin Access Control)
 ```
 
 ## Prerequisites
@@ -28,13 +28,20 @@ Frontend: index.html in a private S3 bucket behind CloudFront (Origin Access Con
 
 ## Deploy
 
+Build the React UI first. CDK uploads the `frontend/dist` folder and stops with an error if it is missing.
+
 ```bash
-cd cdk
+cd frontend
+npm install
+npm run build
+cd ../cdk
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cdk bootstrap            # first time per account/region
+cdk bootstrap aws://<account-id>/<region> -c answerModelId=<model-or-inference-profile-id>   # first time only
 cdk deploy -c answerModelId=<model-or-inference-profile-id> [-c region=us-east-1]
 ```
+
+In AWS CloudShell, also run `export JSII_RUNTIME_PACKAGE_CACHE=disabled` before any `cdk` command.
 
 Outputs: `ApiUrl` (the full `/ask` endpoint), `KnowledgeBaseId`, `DataSourceId`, `DocsBucketName`, `FrontendUrl`.
 
@@ -61,7 +68,7 @@ aws s3 cp sample_docs/ "s3://$BUCKET/" --recursive --exclude "*" --include "*.pd
 API_URL=<ApiUrl> python scripts/smoke_test.py
 ```
 
-Or use the chat page at the `FrontendUrl` output. To use `frontend/index.html` locally, set `API_URL` at the top of the file. Demo queries are in `scripts/demo_queries.md`.
+Or use the chat page at the `FrontendUrl` output. To run the UI locally, create `frontend/.env.local` with `VITE_API_URL=<ApiUrl>`, then run `npm run dev` in `frontend/`. Demo queries are in `scripts/demo_queries.md`.
 
 ## Destroy
 
@@ -77,7 +84,7 @@ Then confirm in the console that the Knowledge Base, vector bucket, S3 buckets, 
 ```
 cdk/        CDK app (Python), stack AskDocsStack
 lambda/     query_handler: calls Bedrock RetrieveAndGenerate
-frontend/   single-file static chat UI
+frontend/   React (Vite) chat UI; `npm run build` produces frontend/dist
 scripts/    sample doc generator, KB sync, smoke test, demo queries
 docs/       review_before.md, review_after.md
 ```
