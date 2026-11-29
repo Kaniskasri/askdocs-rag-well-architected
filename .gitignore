@@ -1,7 +1,40 @@
-.venv/
-__pycache__/
-*.pyc
+# --- Credentials and secrets: NEVER commit these ---
+.env
+.env.*
+*.env
+.aws/
+aws-credentials*
+credentials
+credentials.csv
+*accessKeys*.csv
+*_accessKeys.csv
+rootkey.csv
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+secrets.*
+*.secret
+*.secrets
+
+# --- CDK ---
 cdk.out/
 .cdk.staging/
+cdk.context.json
+
+# --- Python ---
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# --- Node ---
 node_modules/
+
+# --- OS / editor ---
 .DS_Store
+.idea/
+.vscode/

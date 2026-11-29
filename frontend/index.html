@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AskDocs</title>
+<!-- When hosted via CloudFront, config.js sets window.ASKDOCS_API_URL. Locally it is absent. -->
+<script src="config.js" onerror="void 0"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: #f4f6f8; color: #1d2733; height: 100vh; display: flex; flex-direction: column; }
+  header { background: #0f3057; color: #fff; padding: 14px 20px; }
+  header h1 { margin: 0; font-size: 18px; }
+  header p { margin: 2px 0 0; font-size: 12px; opacity: .8; }
+  #messages { flex: 1; overflow-y: auto; padding: 20px; max-width: 800px; width: 100%; margin: 0 auto; }
+  .msg { margin-bottom: 16px; padding: 12px 14px; border-radius: 10px; line-height: 1.45;
+         white-space: pre-wrap; word-wrap: break-word; }
+  .user { background: #0f3057; color: #fff; margin-left: 15%; }
+  .bot { background: #fff; border: 1px solid #dde3ea; margin-right: 15%; }
+  .error { background: #fdecea; border: 1px solid #f5c2bd; color: #8a1c13; margin-right: 15%; }
+  .sources { margin-top: 10px; padding-top: 8px; border-top: 1px solid #e8edf2; font-size: 13px; }
+  .sources h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: #5b6b7c; }
+  .source { margin-bottom: 6px; }
+  .source .name { font-weight: 600; }
+  .source .snippet { color: #5b6b7c; font-size: 12px; }
+  form { display: flex; gap: 8px; padding: 12px 20px; background: #fff; border-top: 1px solid #dde3ea;
+         max-width: 800px; width: 100%; margin: 0 auto; }
+  input { flex: 1; padding: 10px 12px; font-size: 15px; border: 1px solid #c5ced8; border-radius: 8px; }
+  button { padding: 10px 18px; font-size: 15px; background: #0f3057; color: #fff; border: 0;
+           border-radius: 8px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AskDocs</h1>
+  <p>Ask questions about company documents. Fictional Nimbus Dynamics sample data.</p>
+</header>
+<div id="messages"></div>
+<form id="form">
+  <input id="question" type="text" maxlength="1000" placeholder="e.g. How many leave days do I get?" autocomplete="off" required>
+  <button id="send" type="submit">Send</button>
+</form>
+
+<script>
+  // Paste the ApiUrl stack output here when opening this file locally.
+  // Example: "https://abc123.execute-api.us-east-1.amazonaws.com/prod/ask"
+  const API_URL = window.ASKDOCS_API_URL || "PASTE_API_URL_HERE";
+
+  const messagesEl = document.getElementById("messages");
+  const formEl = document.getElementById("form");
+  const inputEl = document.getElementById("question");
+  const sendEl = document.getElementById("send");
+  let sessionId = null; // kept in memory only
+
+  function addMessage(text, cls) {
+    const div = document.createElement("div");
+    div.className = "msg " + cls;
+    div.textContent = text;
+    messagesEl.appendChild(div);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    return div;
+  }
+
+  function addSources(botEl, citations) {
+    if (!citations || citations.length === 0) return;
+    const box = document.createElement("div");
+    box.className = "sources";
+    const title = document.createElement("h4");
+    title.textContent = "Sources";
+    box.appendChild(title);
+    citations.forEach(function (c) {
+      const item = document.createElement("div");
+      item.className = "source";
+      const name = document.createElement("div");
+      name.className = "name";
+      name.textContent = c.source + (c.page != null ? " (page " + c.page + ")" : "");
+      const snippet = document.createElement("div");
+      snippet.className = "snippet";
+      snippet.textContent = c.snippet;
+      item.appendChild(name);
+      item.appendChild(snippet);
+      box.appendChild(item);
+    });
+    botEl.appendChild(box);
+  }
+
+  formEl.addEventListener("submit", async function (e) {
+    e.preventDefault();
+    const question = inputEl.value.trim();
+    if (!question) return;
+    if (API_URL === "PASTE_API_URL_HERE") {
+      addMessage("Set API_URL at the top of index.html to the ApiUrl stack output.", "error");
+      return;
+    }
+    addMessage(question, "user");
+    inputEl.value = "";
+    sendEl.disabled = true;
+    const loading = addMessage("Thinking...", "bot");
+    try {
+      const res = await fetch(API_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: question, sessionId: sessionId })
+      });
+      const data = await res.json().catch(function () { return {}; });
+      loading.remove();
+      if (!res.ok) {
+        addMessage(data.error || ("Request failed (HTTP " + res.status + ")."), "error");
+        return;
+      }
+      sessionId = data.sessionId || sessionId;
+      const bot = addMessage(data.answer || "(no answer)", "bot");
+      addSources(bot, data.citations);
+    } catch (err) {
+      loading.remove();
+      addMessage("Could not reach the API. Check API_URL and your connection.", "error");
+    } finally {
+      sendEl.disabled = false;
+      inputEl.focus();
+    }
+  });
+</script>
+</body>
+</html>

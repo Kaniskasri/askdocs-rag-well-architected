@@ -1,16 +1,30 @@
 # AskDocs: RAG Knowledge Assistant on AWS
 
-AskDocs lets employees ask plain-English questions about company documents and get answers with citations (document name and page). It uses an Amazon Bedrock Knowledge Base (retrieve, then generate), a Lambda query handler, and API Gateway. All sample data is fictional ("Nimbus Dynamics").
+AskDocs lets employees ask plain-English questions about company documents and get answers with citations (document name and page). It uses an Amazon Bedrock Knowledge Base (retrieve, then generate) backed by S3 Vectors, a Lambda query handler, and API Gateway. All sample data is fictional ("Nimbus Dynamics").
 
 This is the v1 baseline for the "Let the Agent Review You" hackathon. It has no auth, WAF, guardrails, throttling, or alarms by design. See `docs/`.
 
+## Architecture
+
+```
+Browser/curl -> API Gateway (REST) -> Lambda (query_handler)
+                                         | bedrock-agent-runtime: RetrieveAndGenerate
+                                         v
+                              Bedrock Knowledge Base -> answer model
+                                 |               |
+                           S3 docs bucket   S3 Vectors index
+
+Frontend: index.html in a private S3 bucket behind CloudFront (Origin Access Control)
+```
+
 ## Prerequisites
 
-- AWS account and AWS CLI configured (`aws sts get-caller-identity` works)
-- Python 3.11+ and Node.js (for the CDK CLI)
-- AWS CDK CLI: `npm install -g aws-cdk`
-- Bedrock model access enabled in your region for Titan Text Embeddings V2 and your chosen answer model
-- The exact answer model ID or inference profile ID (passed as `-c answerModelId=...`)
+- AWS account; AWS CLI configured (`aws sts get-caller-identity` works). AWS CloudShell works well.
+- Python 3.11+ and Node.js, plus the CDK CLI: `npm install -g aws-cdk` (in CloudShell, set an npm prefix in your home directory first).
+- Bedrock models usable in your region: Titan Text Embeddings V2 and your answer model. (Anthropic models need a one-time use-case form in the Bedrock console.)
+- The answer model ID or inference profile ID, for example `us.amazon.nova-pro-v1:0`.
+
+**Never commit AWS keys or `.env` files.** `.gitignore` blocks common credential files, but do not rely on it alone.
 
 ## Deploy
 
@@ -22,16 +36,24 @@ cdk bootstrap            # first time per account/region
 cdk deploy -c answerModelId=<model-or-inference-profile-id> [-c region=us-east-1]
 ```
 
-Note the outputs: `ApiUrl`, `KnowledgeBaseId`, `DataSourceId`, `DocsBucketName`, `FrontendUrl`.
+Outputs: `ApiUrl` (the full `/ask` endpoint), `KnowledgeBaseId`, `DataSourceId`, `DocsBucketName`, `FrontendUrl`.
+
+`answerModelId` is required and is never hardcoded. Cross-region inference profile IDs (such as `us.amazon.nova-pro-v1:0`) and plain model IDs are both accepted.
 
 ## Ingest sample documents
 
 ```bash
 pip install reportlab
 python scripts/generate_sample_docs.py
-aws s3 cp sample_docs/ s3://<DocsBucketName>/ --recursive --exclude "*" --include "*.pdf"
-KB_ID=<KnowledgeBaseId> DS_ID=<DataSourceId> ./scripts/sync_kb.sh
+
+BUCKET=$(aws cloudformation describe-stacks --stack-name AskDocsStack \
+  --query "Stacks[0].Outputs[?OutputKey=='DocsBucketName'].OutputValue" --output text)
+aws s3 cp sample_docs/ "s3://$BUCKET/" --recursive --exclude "*" --include "*.pdf"
+
+./scripts/sync_kb.sh     # starts the ingestion job and waits for COMPLETE
 ```
+
+`sync_kb.sh` reads `KB_ID` and `DS_ID` from the environment, or looks them up from the stack outputs. Run it again whenever you upload new PDFs.
 
 ## Test
 
@@ -39,7 +61,7 @@ KB_ID=<KnowledgeBaseId> DS_ID=<DataSourceId> ./scripts/sync_kb.sh
 API_URL=<ApiUrl> python scripts/smoke_test.py
 ```
 
-Or open `frontend/index.html` (set `API_URL` at the top) or use the `FrontendUrl` output. Demo queries are in `scripts/demo_queries.md`.
+Or use the chat page at the `FrontendUrl` output. To use `frontend/index.html` locally, set `API_URL` at the top of the file. Demo queries are in `scripts/demo_queries.md`.
 
 ## Destroy
 
