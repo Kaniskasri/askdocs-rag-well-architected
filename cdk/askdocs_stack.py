@@ -231,6 +231,11 @@ class AskDocsStack(Stack):
         query_fn.add_to_role_policy(
             iam.PolicyStatement(actions=["bedrock:InvokeModel"], resources=model_resources)
         )
+        if ":inference-profile/" in model_arn:
+            # RetrieveAndGenerate looks up the profile before invoking the model.
+            query_fn.add_to_role_policy(
+                iam.PolicyStatement(actions=["bedrock:GetInferenceProfile"], resources=[model_arn])
+            )
 
         # 7. API Gateway -------------------------------------------------------------------
         api = apigw.RestApi(
