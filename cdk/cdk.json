@@ -1,0 +1,11 @@
+{
+  "app": "python3 app.py",
+  "watch": {
+    "include": ["**"],
+    "exclude": ["README.md", "cdk*.json", "requirements*.txt", "**/__pycache__", ".venv"]
+  },
+  "context": {
+    "region": "us-east-1",
+    "embeddingModelId": "amazon.titan-embed-text-v2:0"
+  }
+}
